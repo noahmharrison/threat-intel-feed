@@ -9,6 +9,10 @@ on:
         description: "Build and post a digest now (does not replace the scheduled one)"
         type: boolean
         default: false
+      email_forced_digest:
+        description: "Also email that digest to subscribers (only with the box above)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -29,6 +33,11 @@ env:
   DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
   NEWS_FEED_CHANNEL_ID: ${{ secrets.NEWS_FEED_CHANNEL_ID }}
   DAILY_DIGEST_CHANNEL_ID: ${{ secrets.DAILY_DIGEST_CHANNEL_ID }}
+  EMAIL_FROM_NAME: Threat Intel Daily Digest
+  SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+  SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+  SUBSCRIBERS_CSV_URL: ${{ secrets.SUBSCRIBERS_CSV_URL }}
+  SUBSCRIBE_FORM_URL: ${{ secrets.SUBSCRIBE_FORM_URL }}
 
 jobs:
   cycle:
@@ -84,7 +93,7 @@ jobs:
         if: steps.due.outputs.due == 'true' || inputs.force_digest == true
         env:
           LLM_ENABLED: "true"
-        run: python -m threatintel cycle --digest-only ${{ inputs.force_digest == true && '--force-digest' || '' }}
+        run: python -m threatintel cycle --digest-only ${{ inputs.force_digest == true && '--force-digest' || '' }} ${{ inputs.email_forced_digest == true && '--with-email' || '' }}
 
       - name: Save database
         if: always()
