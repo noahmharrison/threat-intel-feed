@@ -135,6 +135,26 @@ class Settings:
     kev: KevConfig = field(default_factory=KevConfig)
     nvd: NvdConfig = field(default_factory=NvdConfig)
     watchlist: Watchlist = field(default_factory=Watchlist)
+    # optional: email the digest to subscribers
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    email_from_name: str = "Threat Intel Daily Digest"
+    subscribers_csv_url: str = ""
+    subscribe_form_url: str = ""
+    email_extra_recipients: tuple[str, ...] = ()
+    email_max_recipients: int = 450
+    email_pause_seconds: float = 1.0
+    email_footer_note: str = ""
+
+    @property
+    def email_ready(self) -> bool:
+        """True when a sending mailbox and at least one source of recipients are configured."""
+        return bool(
+            self.smtp_username and self.smtp_password
+            and (self.subscribers_csv_url or self.email_extra_recipients)
+        )
 
     @property
     def active_feeds(self) -> list[FeedSource]:
@@ -285,4 +305,18 @@ def load_settings(env_file: Path | None = None) -> Settings:
         kev=kev,
         nvd=nvd,
         watchlist=watchlist,
+        smtp_host=_env("SMTP_HOST", "smtp.gmail.com"),
+        smtp_port=_env_int("SMTP_PORT", 587, minimum=1),
+        smtp_username=_env("SMTP_USERNAME"),
+        # Gmail shows app passwords in groups of four with spaces; accept either form.
+        smtp_password=_env("SMTP_PASSWORD").replace(" ", ""),
+        email_from_name=_env("EMAIL_FROM_NAME", "Threat Intel Daily Digest"),
+        subscribers_csv_url=_env("SUBSCRIBERS_CSV_URL"),
+        subscribe_form_url=_env("SUBSCRIBE_FORM_URL"),
+        email_extra_recipients=tuple(
+            a.strip() for a in _env("EMAIL_EXTRA_RECIPIENTS").replace(";", ",").split(",") if a.strip()
+        ),
+        email_max_recipients=_env_int("EMAIL_MAX_RECIPIENTS", 450, minimum=1),
+        email_pause_seconds=_env_float("EMAIL_PAUSE_SECONDS", 1.0, minimum=0.0),
+        email_footer_note=_env("EMAIL_FOOTER_NOTE"),
     )

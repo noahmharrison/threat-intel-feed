@@ -288,6 +288,10 @@ class Database:
         row = self.conn.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
         return row["value"] if row else default
 
+    def delete(self, key: str) -> None:
+        self.conn.execute("DELETE FROM kv WHERE key=?", (key,))
+        self.conn.commit()
+
     def set(self, key: str, value: str) -> None:
         self.conn.execute(
             "INSERT INTO kv (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",

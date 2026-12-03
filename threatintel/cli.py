@@ -8,6 +8,7 @@
     python -m threatintel test-discord   send a test message to both channels
     python -m threatintel cycle          one collect/post cycle, then exit (GitHub Actions mode)
     python -m threatintel digest-due     print whether today's digest is due
+    python -m threatintel email-check    check the sending mailbox and subscriber list
 """
 
 from __future__ import annotations
@@ -88,7 +89,7 @@ def cmd_run(settings: Settings, args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- #
 # cycle / digest-due  (one-shot mode for schedulers such as GitHub Actions)
 # --------------------------------------------------------------------------- #
-async def _cycle(settings: Settings, feed: bool, digest: str) -> int:
+async def _cycle(settings: Settings, feed: bool, digest: str, email_forced: bool = False) -> int:
     """Run one collect/post cycle over Discord's REST API and exit. No gateway
     connection is opened, so this suits a job that starts, works and stops."""
     import discord
@@ -103,7 +104,7 @@ async def _cycle(settings: Settings, feed: bool, digest: str) -> int:
             except discord.LoginFailure:
                 log.error("Discord rejected the bot token (DISCORD_TOKEN).")
                 return 2
-            ok = await bot.run_once(feed=feed, digest=digest)
+            ok = await bot.run_once(feed=feed, digest=digest, email_forced=email_forced)
             return 0 if ok else 1
     except (OSError, discord.DiscordException, asyncio.TimeoutError) as exc:
         log.error("Cycle could not complete: %s: %s", type(exc).__name__, exc)
@@ -122,9 +123,38 @@ def cmd_cycle(settings: Settings, args: argparse.Namespace) -> int:
         return 3
     try:
         digest = "force" if args.force_digest else ("skip" if args.feed_only else "auto")
-        return asyncio.run(_cycle(settings, feed=not args.digest_only, digest=digest))
+        return asyncio.run(_cycle(settings, feed=not args.digest_only, digest=digest,
+                                  email_forced=args.with_email))
     finally:
         lock.close()
+
+
+async def _email_check(settings: Settings) -> int:
+    """Verify the mailbox login and the subscriber list. Prints counts only,
+    never addresses, so it is safe to run where logs are public."""
+    from .http import HttpClient
+    from .mailer import SubscriberListError, check_login, fetch_subscribers
+
+    if not settings.smtp_username or not settings.smtp_password:
+        _print("  [FAIL] SMTP_USERNAME and SMTP_PASSWORD are not both set")
+        return 2
+    failed = False
+    ok, message = await asyncio.to_thread(check_login, settings)
+    _print(f"  [{'OK' if ok else 'FAIL':^4}] Mailbox: {message}")
+    failed |= not ok
+    if not settings.subscribers_csv_url and not settings.email_extra_recipients:
+        _print("  [FAIL] SUBSCRIBERS_CSV_URL is not set, so there is nobody to send to")
+        return 1
+    try:
+        async with HttpClient(settings.user_agent) as http:
+            subscribers = await fetch_subscribers(http, settings)
+        _print(f"  [ OK ] Subscriber list readable: {len(subscribers)} active subscriber(s)")
+    except SubscriberListError as exc:
+        _print(f"  [FAIL] Subscriber list: {exc}")
+        failed = True
+    if not settings.subscribe_form_url:
+        _print("  [WARN] SUBSCRIBE_FORM_URL is not set: emails will say 'reply to unsubscribe' instead of linking the form")
+    return 1 if failed else 0
 
 
 def cmd_digest_due(settings: Settings) -> int:
@@ -390,6 +420,9 @@ def main(argv: list[str] | None = None) -> int:
     cycle_parser.add_argument("--feed-only", action="store_true", help="collect and post the feed, skip the digest")
     cycle_parser.add_argument("--digest-only", action="store_true", help="skip collection; post the digest if due")
     cycle_parser.add_argument("--force-digest", action="store_true", help="post a digest now even if not due")
+    cycle_parser.add_argument("--with-email", action="store_true",
+                              help="with --force-digest: also email that digest to subscribers")
+    sub.add_parser("email-check", help="check the sending mailbox and the subscriber list (prints counts only)")
     sub.add_parser("digest-due", help="print true/false: is today's digest due and not yet posted?")
     args = parser.parse_args(argv)
     command = args.command or "run"
@@ -400,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Configuration problem: {exc}", file=sys.stderr)
         return 2
 
-    quiet = command in {"doctor", "check-feeds", "test-discord", "digest-due"}
+    quiet = command in {"doctor", "check-feeds", "test-discord", "digest-due", "email-check"}
     setup_logging(settings.log_dir, "WARNING" if quiet else settings.log_level)
 
     try:
@@ -420,6 +453,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_cycle(settings, args)
         if command == "digest-due":
             return cmd_digest_due(settings)
+        if command == "email-check":
+            return asyncio.run(_email_check(settings))
     except KeyboardInterrupt:
         _print("\nStopped.")
         return 130

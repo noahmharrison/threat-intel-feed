@@ -339,6 +339,108 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(digest_channel.sent), digest_messages_sent)
         self.db = Database(self.settings.db_path)
 
+    async def test_digest_is_emailed_once_per_subscriber_with_retry(self):
+        import smtplib
+        from unittest import mock
+
+        import discord
+
+        from threatintel.bot import ThreatIntelBot
+
+        class FakeChannel(discord.abc.Messageable):
+            async def _get_channel(self):
+                return self
+
+            async def send(self, content=None, **kwargs):
+                pass
+
+        class FakeSMTP:
+            sent: list = []
+            fail_after: int | None = 1               # the connection drops after the first message
+
+            def __init__(self, host, port, timeout=30): pass
+            def ehlo(self): pass
+            def starttls(self, context=None): pass
+            def login(self, user, password): pass
+            def quit(self): pass
+
+            def send_message(self, msg):
+                if FakeSMTP.fail_after is not None and len(FakeSMTP.sent) >= FakeSMTP.fail_after:
+                    raise smtplib.SMTPServerDisconnected("connection lost")
+                if "refused" in msg["To"]:
+                    raise smtplib.SMTPRecipientsRefused({msg["To"]: (550, b"no such user")})
+                FakeSMTP.sent.append(msg)
+
+        self.db.close()
+        settings = make_settings(
+            self.base, self.settings.db_path, smtp_username="digest@example.org", smtp_password="app-password",
+            subscribers_csv_url=f"{self.base}/subscribers.csv", subscribe_form_url="https://forms.example/signup",
+            email_pause_seconds=0.0,
+        )
+
+        async def one_run(**kwargs) -> ThreatIntelBot:
+            bot = ThreatIntelBot(settings, start_scheduler=False)
+            await bot.http_client.close()
+            bot.http_client = HttpClient("test-agent", per_host_interval=0.0, retries=0)
+            bot.pipeline.http = bot.digest_builder.http = bot.http_client
+
+            async def fake_channel(channel_id, name):
+                return FakeChannel()
+
+            bot._channel = fake_channel
+            try:
+                with mock.patch.object(smtplib, "SMTP", FakeSMTP):
+                    await bot.run_once(**kwargs)
+            finally:
+                await bot.http_client.close()
+                await bot.llm.close()
+                bot.db.close()
+            return bot
+
+        try:
+            # run 1: scheduled digest posts; emailing starts but the connection drops after one message
+            await one_run(feed=True, digest="auto")
+            self.assertEqual(len(FakeSMTP.sent), 1)
+
+            # run 2 (a later feed-only cycle): the rest get it, nobody gets it twice
+            FakeSMTP.fail_after = None
+            await one_run(feed=True, digest="skip")
+            recipients = [m["To"] for m in FakeSMTP.sent]
+            # bob unsubscribed, "not-an-email" was ignored, dave's address was refused by the server
+            self.assertEqual(sorted(recipients), ["alice@example.org", "carol@example.org"])
+            body = FakeSMTP.sent[1].get_body(preferencelist=("plain",)).get_content()
+            self.assertIn("DAILY CYBER INTELLIGENCE BRIEF", body)
+            self.assertIn("Why it matters:", body)
+            self.assertIn("https://forms.example/signup", body)
+
+            # run 3: nothing pending, nothing sent
+            await one_run(feed=True, digest="auto")
+            self.assertEqual(len(FakeSMTP.sent), 2)
+
+            # a forced digest is not emailed unless asked for
+            await one_run(feed=False, digest="force")
+            self.assertEqual(len(FakeSMTP.sent), 2)
+            await one_run(feed=False, digest="force", email_forced=True)
+            self.assertEqual(len(FakeSMTP.sent), 4)
+
+            # the database is public in the GitHub set-up: it must hold no addresses
+            raw = settings.db_path.read_bytes().lower()
+            for fragment in (b"alice@", b"carol@", b"bob@", b"dave@", b"example.org", b"subscribers.csv",
+                             b"app-password"):
+                self.assertNotIn(fragment, raw, fragment)
+        finally:
+            self.db = Database(settings.db_path)
+
+    async def test_unpublished_sheet_is_reported_and_retried(self):
+        from threatintel.mailer import SubscriberListError, fetch_subscribers
+
+        settings = make_settings(self.base, self.settings.db_path, smtp_username="d@example.org",
+                                 smtp_password="x", subscribers_csv_url=f"{self.base}/subscribers-private")
+        with self.assertRaises(SubscriberListError) as caught:
+            await fetch_subscribers(self.http, settings)
+        self.assertIn("Publish to web", str(caught.exception))
+        self.assertNotIn(self.base, str(caught.exception))          # the link itself is never echoed
+
     async def test_bot_keeps_queue_when_discord_fails(self):
         import discord
 

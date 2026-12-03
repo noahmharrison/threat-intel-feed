@@ -29,6 +29,8 @@ The design and the reasons behind it are in [docs/ARCHITECTURE.md](docs/ARCHITEC
 
 Both use the same code, sources, filtering and digest logic. Use one at a time for a given pair of Discord channels.
 
+**Optional: email the digest.** People can sign up through a Google Form and receive the morning digest by email, sent from a free Gmail account. See [docs/EMAIL_LIST.md](docs/EMAIL_LIST.md).
+
 ---
 
 ## Quick start (Windows)
@@ -146,6 +148,7 @@ Run these in a Command Prompt in the project folder. `ti` is a shortcut for `.ve
 | `ti test-discord` | Post a test message in both channels. |
 | `ti cycle` | Run one collect-and-post cycle, then exit. This is what the GitHub Actions workflow runs. Options: `--feed-only`, `--digest-only`, `--force-digest`. |
 | `ti digest-due` | Print whether today's digest is due and not yet posted. |
+| `ti email-check` | Check the sending mailbox login and the subscriber list. Prints counts only, never addresses. |
 
 ---
 
@@ -231,9 +234,9 @@ Logs are in `logs\threatintel.log` (rotated at 2 MB, five files kept).
 
 ## What was and was not tested
 
-Tested in the build environment (Linux, Python 3.13) with 41 automated tests, including full runs against a local mock of the feeds, article pages and Ollama: collection, filtering, classification, de-duplication, ranking, digest building, rejection of invented details, extractive fallback, Discord message size limits, queue behaviour when Discord errors, once-a-day digest posting, and the one-shot mode used on GitHub Actions.
+Tested in the build environment (Linux, Python 3.13) with 47 automated tests, including full runs against a local mock of the feeds, article pages and Ollama: collection, filtering, classification, de-duplication, ranking, digest building, rejection of invented details, extractive fallback, Discord message size limits, queue behaviour when Discord errors, once-a-day digest posting, the one-shot mode used on GitHub Actions, and emailing the digest (with a stand-in mail server).
 
-Not tested, because the build environment could not reach them: the real feed addresses, a real Discord server, a real Ollama model, the Windows `.bat`/`.ps1` scripts, and the GitHub Actions workflow itself. Steps 6-9 of the quick start exist to check the first four on your machine; the first manual workflow run checks the last.
+Not tested, because the build environment could not reach them: the real feed addresses, a real Discord server, a real Ollama model, the Windows `.bat`/`.ps1` scripts, the GitHub Actions workflow itself, and real Gmail and Google Sheets for the email list. Steps 6-9 of the quick start exist to check the first four on your machine; the first manual workflow run checks the last.
 
 Run the tests yourself with:
 
@@ -276,6 +279,7 @@ threat-intel-feed/
 │   ├── llm.py                Ollama client
 │   ├── digest.py             digest builder and grounding checks
 │   ├── formatting.py         Discord embeds and Markdown
+│   ├── mailer.py             optional: email the digest to subscribers
 │   └── bot.py                Discord bot, scheduler, slash commands
 ├── .github/workflows/
 │   ├── threat-intel.yml      scheduled run on GitHub Actions (no PC needed)
@@ -284,7 +288,8 @@ threat-intel-feed/
 ├── tests/                    unit and end-to-end tests with a mock server
 ├── docs/
 │   ├── ARCHITECTURE.md       design and rationale
-│   └── GITHUB_ACTIONS.md     running without a PC
+│   ├── GITHUB_ACTIONS.md     running without a PC
+│   └── EMAIL_LIST.md         emailing the digest to a sign-up list
 ├── data/                     created at run time: threatintel.db
 └── logs/                     created at run time: threatintel.log
 ```

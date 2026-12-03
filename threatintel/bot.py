@@ -9,6 +9,7 @@ cycle so the bot never approaches the limits in the first place.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from datetime import datetime, timedelta
@@ -22,7 +23,8 @@ from .digest import DigestBuilder, digest_is_due
 from .formatting import digest_markdown, digest_messages, feed_embed
 from .http import HttpClient
 from .llm import OllamaClient
-from .models import Digest
+from .mailer import SubscriberListError, fetch_subscribers, recipient_key, render_email, send_all
+from .models import Digest, utcnow
 from .pipeline import Pipeline
 
 log = logging.getLogger(__name__)
@@ -120,9 +122,10 @@ class ThreatIntelBot(discord.Client):
     async def _cycle(self) -> None:
         await self.run_once()
 
-    async def run_once(self, feed: bool = True, digest: str = "auto") -> bool:
+    async def run_once(self, feed: bool = True, digest: str = "auto", email_forced: bool = False) -> bool:
         """One complete cycle. `digest` is "auto" (post if due), "skip" or
-        "force". Returns False when a channel could not be used."""
+        "force". A forced digest is emailed to subscribers only when
+        `email_forced` is set. Returns False when a channel could not be used."""
         if feed:
             report = await self.pipeline.collect()
             self._last_cycle = datetime.now(self.settings.timezone)
@@ -132,7 +135,8 @@ class ThreatIntelBot(discord.Client):
         if digest == "auto":
             await self._maybe_digest()
         elif digest == "force":
-            await self.run_digest(manual=True)
+            await self.run_digest(manual=True, email=email_forced)
+        await self._flush_email()
         self.pipeline.housekeeping()
         return not self._channel_errors
 
@@ -233,8 +237,10 @@ class ThreatIntelBot(discord.Client):
             return
         await self.run_digest(manual=False)
 
-    async def run_digest(self, manual: bool = False) -> bool:
-        """Build and post the digest. Returns True when it reached Discord."""
+    async def run_digest(self, manual: bool = False, email: bool | None = None) -> bool:
+        """Build and post the digest. Returns True when it reached Discord.
+        The scheduled digest is also queued for email; a manual one only when asked."""
+        send_email = (not manual) if email is None else email
         s = self.settings
         async with self._digest_lock:
             channel = await self._channel(s.digest_channel_id, "DAILY_DIGEST_CHANNEL_ID")
@@ -275,7 +281,68 @@ class ThreatIntelBot(discord.Client):
             self._cached_digest = None
             log.info("Digest posted: %d stories, about %.1f min read, model=%s",
                      len(digest.stories), digest.reading_minutes, digest.model or "none (extractive)")
+            if send_email:
+                self._queue_email(digest)
             return True
+
+    # ------------------------------------------------------------------ #
+    # email to subscribers (optional)
+    # ------------------------------------------------------------------ #
+    def _queue_email(self, digest: Digest) -> None:
+        """Store the rendered email so delivery can be retried on later cycles.
+        Only the digest text is stored; never any subscriber address."""
+        if not self.settings.email_ready or not digest.stories:
+            return
+        subject, text_body, html_body = render_email(digest, self.settings)
+        self.db.set("email_pending", json.dumps({
+            "created": utcnow().isoformat(), "subject": subject, "text": text_body, "html": html_body, "done": [],
+        }))
+
+    async def _flush_email(self) -> None:
+        """Send a queued digest email to every subscriber who has not had it yet."""
+        raw = self.db.get("email_pending")
+        if not raw:
+            return
+        s = self.settings
+        try:
+            pending = json.loads(raw)
+            created = datetime.fromisoformat(pending["created"])
+            subject, text_body, html_body = pending["subject"], pending["text"], pending["html"]
+        except (ValueError, KeyError, TypeError):
+            self.db.delete("email_pending")
+            return
+        if not s.email_ready:
+            self.db.delete("email_pending")
+            return
+        if utcnow() - created > timedelta(hours=20):
+            log.warning("Giving up on emailing the digest queued %s: it is too old to be useful", created.date())
+            self.db.delete("email_pending")
+            return
+
+        try:
+            subscribers = await fetch_subscribers(self.http_client, s)
+        except SubscriberListError as exc:
+            log.warning("Digest email not sent yet: %s. Will retry next cycle.", exc)
+            return
+
+        done = set(pending.get("done") or [])
+        todo = [address for address in subscribers if recipient_key(s, address) not in done]
+        if not todo:
+            log.info("Digest email: %d subscriber(s), nothing left to send", len(subscribers))
+            self.db.delete("email_pending")
+            return
+
+        outcome = await asyncio.to_thread(send_all, s, subject, text_body, html_body, todo)
+        done.update(recipient_key(s, address) for address in outcome.sent + outcome.rejected)
+        if outcome.error:
+            pending["done"] = sorted(done)
+            self.db.set("email_pending", json.dumps(pending))
+            log.warning("Digest emailed to %d of %d subscriber(s), then stopped: %s. The rest will be retried.",
+                        len(outcome.sent), len(todo), outcome.error)
+            return
+        self.db.delete("email_pending")
+        log.info("Digest emailed to %d subscriber(s)%s", len(outcome.sent),
+                 f"; {len(outcome.rejected)} address(es) refused by the mail server" if outcome.rejected else "")
 
     # ------------------------------------------------------------------ #
     # slash commands (/intel ...), limited to members with Manage Server

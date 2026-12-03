@@ -360,5 +360,114 @@ class FormattingTests(unittest.TestCase):
         self.assertIn("**URL:** https://example.test/", text)
 
 
+class MailerTests(unittest.TestCase):
+    def test_latest_action_wins_and_bad_rows_are_ignored(self):
+        from threatintel.mailer import parse_subscribers
+
+        body = ("Timestamp,Email Address,What would you like to do?\n"
+                "1,Alice@Example.org,Subscribe\n"
+                "2,bob@example.org,Subscribe\n"
+                "3,not-an-email,Subscribe\n"
+                "4,bob@example.org,Unsubscribe me please\n"
+                "5,carol@example.org,Subscribe\n"
+                "6,alice@example.org,Subscribe\n"
+                "7,carol@example.org,UNSUBSCRIBE\n"
+                "8,carol@example.org,Subscribe\n").encode()
+        self.assertEqual(parse_subscribers(body), ["alice@example.org", "carol@example.org"])
+
+    def test_other_sheet_shapes(self):
+        from threatintel.mailer import parse_subscribers
+
+        # no header row at all, address in the second column
+        self.assertEqual(parse_subscribers(b"x,one@example.org\ny,two@example.org\n"),
+                         ["one@example.org", "two@example.org"])
+        # a question whose title mentions unsubscribe must not unsubscribe everyone
+        body = b"\xef\xbb\xbfEmail,Subscribe or unsubscribe?\na@example.org,Subscribe\n"
+        self.assertEqual(parse_subscribers(body), ["a@example.org"])
+        self.assertEqual(parse_subscribers(b""), [])
+        self.assertEqual(parse_subscribers(b"Name,Colour\nx,red\n"), [])
+
+    def _settings(self, **kw):
+        from types import SimpleNamespace
+
+        base = dict(smtp_host="smtp.test", smtp_port=587, smtp_username="digest@example.org", smtp_password="pw",
+                    email_from_name="Threat Intel Daily Digest", subscribe_form_url="https://forms.example/f?a=1&b=2",
+                    email_footer_note="", email_pause_seconds=0.0)
+        base.update(kw)
+        return SimpleNamespace(**base)
+
+    def test_render_contains_every_required_part_and_escapes_html(self):
+        from threatintel.mailer import render_email
+
+        primary = art("Vendor <script>alert(1)</script> patches flaw", source="Outlet & Co", categories=["Vulnerability"])
+        story = Story(primary=primary, related=[art("x", source="Second")], summary="Summary with <b>tags</b>.",
+                      why_it_matters="Because & so.", market_impact="Possible impact.", llm_generated=True)
+        digest = Digest("Thursday, December 3, 2026", "2026-12-03", "Overview text.", [story], 100, 20, "mock", 2.0)
+        subject, text, html_body = render_email(digest, self._settings())
+
+        self.assertIn("December 3, 2026", subject)
+        for needle in (primary.url, "Outlet & Co", "Summary with <b>tags</b>.", "Why it matters: Because & so.",
+                       "Potential market impact: Possible impact.", "also covered by Second",
+                       "https://forms.example/f?a=1&b=2", "not investment advice"):
+            self.assertIn(needle, text)
+        self.assertNotIn("<script>", html_body)
+        self.assertIn("&lt;script&gt;", html_body)
+        self.assertIn("&lt;b&gt;tags&lt;/b&gt;", html_body)
+        self.assertIn('href="https://forms.example/f?a=1&amp;b=2"', html_body)
+        self.assertIn(f'href="{primary.url}"', html_body)
+        self.assertIn("choose Unsubscribe", html_body)
+
+    def test_send_all_one_message_each_and_stops_cleanly_on_failure(self):
+        import smtplib
+
+        from threatintel.mailer import check_login, recipient_key, send_all
+
+        class FakeSMTP:
+            sent, fail_after = [], None
+
+            def __init__(self, host, port, timeout=30):
+                self.host = host
+
+            def ehlo(self): pass
+            def starttls(self, context=None): pass
+            def quit(self): pass
+
+            def login(self, user, password):
+                if password == "wrong":
+                    raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+
+            def send_message(self, msg):
+                if FakeSMTP.fail_after is not None and len(FakeSMTP.sent) >= FakeSMTP.fail_after:
+                    raise smtplib.SMTPServerDisconnected("connection lost")
+                if "refused" in msg["To"]:
+                    raise smtplib.SMTPRecipientsRefused({msg["To"]: (550, b"no such user")})
+                FakeSMTP.sent.append(msg)
+
+        settings = self._settings()
+        people = ["a@example.org", "b@refused.example", "c@example.org"]
+        outcome = send_all(settings, "Subj", "text", "<p>html</p>", people, smtp_factory=FakeSMTP)
+        self.assertEqual((outcome.sent, outcome.rejected, outcome.error),
+                         (["a@example.org", "c@example.org"], ["b@refused.example"], ""))
+        first = FakeSMTP.sent[0]
+        self.assertEqual(first["To"], "a@example.org")                 # one recipient per message
+        self.assertIn("digest@example.org", first["From"])
+        self.assertEqual(first["List-Unsubscribe"], "<https://forms.example/f?a=1&b=2>")
+        self.assertEqual(first.get_content_type(), "multipart/alternative")
+
+        FakeSMTP.sent, FakeSMTP.fail_after = [], 1
+        outcome = send_all(settings, "Subj", "text", "<p>html</p>", people, smtp_factory=FakeSMTP)
+        self.assertEqual(outcome.sent, ["a@example.org"])
+        self.assertIn("SMTPServerDisconnected", outcome.error)
+
+        ok, message = check_login(self._settings(smtp_password="wrong"), smtp_factory=FakeSMTP)
+        self.assertFalse(ok)
+        self.assertIn("app password", message)
+
+        key = recipient_key(settings, "A@Example.org ")
+        self.assertEqual(key, recipient_key(settings, "a@example.org"))
+        self.assertNotEqual(key, recipient_key(self._settings(smtp_password="other"), "a@example.org"))
+        self.assertNotIn("example", key)
+
+
 if __name__ == "__main__":
     unittest.main()

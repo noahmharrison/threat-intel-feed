@@ -142,6 +142,18 @@ def _nvd(now: datetime) -> dict:
 
 HITS = web.AppKey("hits", dict)
 
+# What a Google Form's response sheet looks like when published as CSV.
+SUBSCRIBERS_CSV = (
+    "Timestamp,Email Address,What would you like to do?\r\n"
+    "12/1/2026 9:00:00,Alice@Example.org,Subscribe\r\n"
+    "12/1/2026 9:05:00,bob@example.org,Subscribe\r\n"
+    "12/1/2026 9:06:00,not-an-email,Subscribe\r\n"
+    "12/1/2026 9:10:00,carol@example.org,Subscribe\r\n"
+    "12/2/2026 8:00:00,bob@example.org,Unsubscribe\r\n"
+    "12/2/2026 8:30:00,alice@example.org,Subscribe\r\n"
+    "12/2/2026 9:00:00,dave@refused.example,Subscribe\r\n"
+)
+
 
 class MockLLM:
     """Records prompts and answers the three prompt types the app sends."""
@@ -239,6 +251,16 @@ def build_app(llm: MockLLM, now: datetime | None = None) -> web.Application:
         system, user = (m["content"] for m in payload["messages"])
         return web.json_response({"message": {"role": "assistant", "content": json.dumps(llm.answer(system, user))}})
 
+    async def subscribers(request):
+        count(request)
+        return web.Response(text=SUBSCRIBERS_CSV, content_type="text/csv")
+
+    async def subscribers_not_published(request):
+        return web.Response(text="<!DOCTYPE html><html><body>Sign in to continue</body></html>",
+                            content_type="text/html")
+
+    app.router.add_get("/subscribers.csv", subscribers)
+    app.router.add_get("/subscribers-private", subscribers_not_published)
     app.router.add_get("/feed/a.xml", feed_a)
     app.router.add_get("/feed/b.xml", feed_b)
     app.router.add_get("/feed/general.xml", feed_general)
