@@ -18,10 +18,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TIMEZONE: America/Phoenix
-  DIGEST_TIME: "08:00"
+  TIMEZONE: America/Los_Angeles
+  DIGEST_TIME: "05:30"
   OLLAMA_MODEL: llama3.2:3b
-  DIGEST_MAX_STORIES: "8"
+  DIGEST_MAX_STORIES: "5"
   MAX_POSTS_PER_CYCLE: "20"
   RETENTION_DAYS: "10"
   LLM_TIMEOUT_SECONDS: "300"
