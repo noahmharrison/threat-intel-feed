@@ -1,0 +1,91 @@
+name: Threat Intel Feed
+
+on:
+  schedule:
+    - cron: "4,19,34,49 * * * *"
+  workflow_dispatch:
+    inputs:
+      force_digest:
+        description: "Build and post a digest now (does not replace the scheduled one)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: threat-intel-feed
+  cancel-in-progress: false
+
+env:
+  TIMEZONE: America/Phoenix
+  DIGEST_TIME: "08:00"
+  OLLAMA_MODEL: llama3.2:3b
+  DIGEST_MAX_STORIES: "8"
+  MAX_POSTS_PER_CYCLE: "20"
+  RETENTION_DAYS: "10"
+  LLM_TIMEOUT_SECONDS: "300"
+  LLM_CLASSIFY: "off"
+  DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+  NEWS_FEED_CHANNEL_ID: ${{ secrets.NEWS_FEED_CHANNEL_ID }}
+  DAILY_DIGEST_CHANNEL_ID: ${{ secrets.DAILY_DIGEST_CHANNEL_ID }}
+
+jobs:
+  cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install --quiet -r requirements.txt
+
+      - name: Restore database
+        run: bash scripts/ci_state.sh restore
+
+      - name: Collect news and post to news-feed
+        env:
+          LLM_ENABLED: "false"
+        run: python -m threatintel cycle --feed-only
+
+      - name: Is the daily digest due?
+        id: due
+        run: python -m threatintel digest-due
+
+      - name: Save database (after the feed run)
+        run: bash scripts/ci_state.sh save
+
+      - name: Cache the model
+        if: steps.due.outputs.due == 'true' || inputs.force_digest == true
+        uses: actions/cache@v4
+        with:
+          path: ~/.ollama/models
+          key: ollama-${{ env.OLLAMA_MODEL }}
+
+      - name: Start Ollama and load the model
+        if: steps.due.outputs.due == 'true' || inputs.force_digest == true
+        continue-on-error: true
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama 2>/dev/null || true
+          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:11434/api/tags > /dev/null && break
+            sleep 1
+          done
+          ollama pull "$OLLAMA_MODEL"
+
+      - name: Build and post the digest
+        if: steps.due.outputs.due == 'true' || inputs.force_digest == true
+        env:
+          LLM_ENABLED: "true"
+        run: python -m threatintel cycle --digest-only ${{ inputs.force_digest == true && '--force-digest' || '' }}
+
+      - name: Save database
+        if: always()
+        run: bash scripts/ci_state.sh save
