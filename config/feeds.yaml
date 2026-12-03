@@ -1,0 +1,193 @@
+# ---------------------------------------------------------------------------
+# News sources. Every source here is a free, public RSS/Atom feed or a free,
+# keyless public API. Nothing here needs an account, a trial, or a paid plan.
+#
+# name    Shown as the "Source" on Discord.
+# url     RSS or Atom feed address.
+# weight  1-3. How much the ranker trusts/prioritises this source.
+#           3 = primary/authoritative (government, original reporting, vendor
+#               threat research), 2 = solid trade press, 1 = general tech press.
+# filter  normal = keep everything except promos/obvious off-topic items.
+#         strict = keep only items with clear security keywords (use this for
+#                  general technology publications).
+# enabled Set to false to switch a source off without deleting it.
+#
+# Run "python -m threatintel check-feeds" after editing this file: it fetches
+# every feed once and tells you which ones work. Publishers move their feeds
+# from time to time, so a failing feed usually just needs a new URL.
+# ---------------------------------------------------------------------------
+
+feeds:
+  # ---- Government and CERT advisories ------------------------------------
+  - name: CISA Advisories
+    url: https://www.cisa.gov/cybersecurity-advisories/all.xml
+    weight: 3
+  - name: CISA News
+    url: https://www.cisa.gov/news.xml
+    weight: 2
+  - name: NCSC UK
+    url: https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml
+    weight: 2
+  - name: SANS Internet Storm Center
+    url: https://isc.sans.edu/rssfeed_full.xml
+    weight: 2
+
+  # ---- Original reporting -------------------------------------------------
+  - name: Krebs on Security
+    url: https://krebsonsecurity.com/feed/
+    weight: 3
+  - name: BleepingComputer
+    url: https://www.bleepingcomputer.com/feed/
+    weight: 3
+  - name: The Record
+    url: https://therecord.media/feed
+    weight: 3
+  - name: The Hacker News
+    url: https://feeds.feedburner.com/TheHackersNews
+    weight: 2
+  - name: SecurityWeek
+    url: https://www.securityweek.com/feed/
+    weight: 2
+  - name: Dark Reading
+    url: https://www.darkreading.com/rss.xml
+    weight: 2
+  - name: CyberScoop
+    url: https://cyberscoop.com/feed/
+    weight: 2
+  - name: Help Net Security
+    url: https://www.helpnetsecurity.com/feed/
+    weight: 2
+  - name: Security Affairs
+    url: https://securityaffairs.com/feed
+    weight: 2
+  - name: Infosecurity Magazine
+    url: https://www.infosecurity-magazine.com/rss/news/
+    weight: 2
+  - name: Cybersecurity Dive
+    url: https://www.cybersecuritydive.com/feeds/news/
+    weight: 2
+  - name: CSO Online
+    url: https://www.csoonline.com/feed/
+    weight: 1
+  - name: Schneier on Security
+    url: https://www.schneier.com/feed/atom/
+    weight: 2
+  - name: Risky Business News
+    url: https://risky.biz/feeds/risky-business-news/
+    weight: 2
+
+  # ---- Vendor threat research --------------------------------------------
+  - name: Microsoft Security Blog
+    url: https://www.microsoft.com/en-us/security/blog/feed/
+    weight: 3
+  - name: Google Security Blog
+    url: https://security.googleblog.com/feeds/posts/default?alt=rss
+    weight: 3
+  - name: Google Threat Intelligence (Mandiant)
+    url: https://cloud.google.com/blog/topics/threat-intelligence/rss/
+    weight: 3
+  - name: Google Project Zero
+    url: https://googleprojectzero.blogspot.com/feeds/posts/default?alt=rss
+    weight: 3
+  - name: Cisco Talos
+    url: https://blog.talosintelligence.com/rss/
+    weight: 3
+  - name: CrowdStrike Blog
+    url: https://www.crowdstrike.com/en-us/blog/feed
+    weight: 3
+  - name: Recorded Future
+    url: https://www.recordedfuture.com/feed
+    weight: 3
+  - name: Palo Alto Unit 42
+    url: https://unit42.paloaltonetworks.com/feed/
+    weight: 3
+  - name: Kaspersky Securelist
+    url: https://securelist.com/feed/
+    weight: 2
+  - name: ESET WeLiveSecurity
+    url: https://www.welivesecurity.com/en/rss/feed/
+    weight: 2
+  - name: Sophos News
+    url: https://news.sophos.com/en-us/feed/
+    weight: 2
+  - name: SentinelLabs
+    url: https://www.sentinelone.com/labs/feed/
+    weight: 3
+  - name: Check Point Research
+    url: https://research.checkpoint.com/feed/
+    weight: 3
+  - name: Malwarebytes Labs
+    url: https://www.malwarebytes.com/blog/feed/index.xml
+    weight: 2
+  - name: Rapid7 Blog
+    url: https://blog.rapid7.com/rss/
+    weight: 2
+  - name: Zero Day Initiative Blog
+    url: https://www.zerodayinitiative.com/blog?format=rss
+    weight: 3
+  - name: watchTowr Labs
+    url: https://labs.watchtowr.com/rss/
+    weight: 2
+  - name: The DFIR Report
+    url: https://thedfirreport.com/feed/
+    weight: 2
+  - name: Elastic Security Labs
+    url: https://www.elastic.co/security-labs/rss/feed.xml
+    weight: 2
+  - name: Wiz Blog
+    url: https://www.wiz.io/feed/rss.xml
+    weight: 2
+  - name: Trail of Bits
+    url: https://blog.trailofbits.com/feed/
+    weight: 2
+  - name: PortSwigger Research
+    url: https://portswigger.net/research/rss
+    weight: 2
+  - name: GitHub Security Blog
+    url: https://github.blog/security/feed/
+    weight: 2
+  - name: AWS Security Bulletins
+    url: https://aws.amazon.com/security/security-bulletins/rss/feed/
+    weight: 2
+
+  # ---- General technology press (security sections, strict filter) -------
+  - name: Ars Technica Security
+    url: https://arstechnica.com/security/feed/
+    weight: 2
+    filter: strict
+  - name: The Register Security
+    url: https://www.theregister.com/security/headlines.atom
+    weight: 2
+    filter: strict
+  - name: TechCrunch Security
+    url: https://techcrunch.com/category/security/feed/
+    weight: 2
+    filter: strict
+  - name: WIRED Security
+    url: https://www.wired.com/feed/category/security/latest/rss
+    weight: 1
+    filter: strict
+
+# ---------------------------------------------------------------------------
+# Structured vulnerability sources (free public JSON, no API key).
+# ---------------------------------------------------------------------------
+cisa_kev:
+  # CISA Known Exploited Vulnerabilities catalogue. Each new entry is a
+  # vulnerability confirmed as exploited in the wild, so these rank highly.
+  enabled: true
+  url: https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+  poll_minutes: 60
+
+nvd:
+  # NIST National Vulnerability Database, CVE API 2.0. Keyless access is
+  # rate limited (5 requests per rolling 30 s); this collector makes at most
+  # 2 requests per poll, so it stays far inside that limit indefinitely.
+  enabled: true
+  url: https://services.nvd.nist.gov/rest/json/cves/2.0
+  poll_minutes: 120
+  min_cvss: 9.0          # only CVEs at or above this base score
+  post_to_feed: true     # false = keep CVEs for the digest only
+  watchlist_only: true   # true = only post CVEs that name a vendor/product in
+                         # config/watchlist.yaml (dozens of critical CVEs are
+                         # published daily, most for obscure software)
+  max_per_poll: 5        # hard cap on CVE posts per poll

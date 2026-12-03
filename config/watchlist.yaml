@@ -1,0 +1,89 @@
+# ---------------------------------------------------------------------------
+# Publicly traded companies the "market impact" logic watches for.
+# When one of the aliases appears in an article, the ticker is handed to the
+# LLM as context and the story gets a small ranking boost.
+#
+# This list is a starting point and goes stale as companies list, delist or
+# get acquired. Edit it freely: ticker -> list of names as they appear in
+# headlines. Matching is CASE-SENSITIVE on whole words, so "Apple" matches
+# but "apple" does not. Avoid aliases that are ordinary capitalised words.
+# ---------------------------------------------------------------------------
+
+companies:
+  # ---- Pure-play cybersecurity -------------------------------------------
+  CRWD: [CrowdStrike]
+  PANW: [Palo Alto Networks, Unit 42, Cortex XDR, Prisma Cloud]
+  FTNT: [Fortinet, FortiGate, FortiOS, FortiWeb, FortiManager, FortiSIEM]
+  ZS: [Zscaler]
+  S: [SentinelOne]
+  OKTA: [Okta, Auth0]
+  CHKP: [Check Point]
+  NET: [Cloudflare]
+  CYBR: [CyberArk]
+  RPD: [Rapid7]
+  TENB: [Tenable, Nessus]
+  QLYS: [Qualys]
+  VRNS: [Varonis]
+  GEN: [Gen Digital, NortonLifeLock, Avast]
+  SAIL: [SailPoint]
+  RBRK: [Rubrik]
+  NTSK: [Netskope]
+  AKAM: [Akamai]
+  FFIV: [F5 Networks, F5 BIG-IP, BIG-IP]
+  RDWR: [Radware]
+  OSPN: [OneSpan]
+  ATEN: [A10 Networks]
+  # ---- Large platforms with major security exposure ----------------------
+  MSFT: [Microsoft, Windows, Azure, Exchange Server, SharePoint, Entra]
+  GOOGL: [Google, Alphabet, Mandiant, Chrome, Android]
+  AAPL: [Apple, iOS, macOS, iPhone]
+  AMZN: [Amazon, AWS]
+  CSCO: [Cisco, Splunk, Talos]
+  AVGO: [Broadcom, VMware, Symantec]
+  IBM: [IBM]
+  ORCL: [Oracle]
+  CRM: [Salesforce]
+  NOW: [ServiceNow]
+  SNOW: [Snowflake]
+  DDOG: [Datadog]
+  META: [Meta Platforms, Facebook, WhatsApp, Instagram]
+  NVDA: [Nvidia]
+  INTC: [Intel Corporation, Intel CPUs, Intel processors, Intel chips]
+  AMD: [AMD]
+  HPE: [Hewlett Packard Enterprise, HPE, Juniper Networks, Aruba]
+  DELL: [Dell]
+  SAP: [SAP]
+  ADBE: [Adobe]
+  ZM: [Zoom Video, Zoom Workplace, Zoom Rooms]
+  TEAM: [Atlassian, Confluence, Jira]
+  GTLB: [GitLab]
+  MDB: [MongoDB]
+  # ---- Frequently breached / systemically important sectors --------------
+  UNH: [UnitedHealth, Change Healthcare]
+  TMUS: [T-Mobile]
+  T: ["AT&T"]
+  VZ: [Verizon]
+  EFX: [Equifax]
+  COIN: [Coinbase]
+  PYPL: [PayPal]
+  MGM: [MGM Resorts]
+  CZR: [Caesars]
+
+# Security-relevant vendors that are NOT publicly traded. They are named to
+# the LLM as private companies so it does not invent a ticker for them.
+private:
+  - Ivanti
+  - Citrix
+  - NetScaler
+  - SonicWall
+  - Sophos
+  - Proofpoint
+  - Kaspersky
+  - ESET
+  - Wiz
+  - Snyk
+  - 1Password
+  - LastPass
+  - Barracuda
+  - Trellix
+  - Darktrace
