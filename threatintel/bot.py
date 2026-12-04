@@ -277,6 +277,7 @@ class ThreatIntelBot(discord.Client):
             self.db.record_digest(
                 f"manual-{date_key}" if manual else date_key,
                 len(digest.stories), digest.model, digest_markdown(digest),
+                article_ids=digest.featured_article_ids,
             )
             self._cached_digest = None
             log.info("Digest posted: %d stories, about %.1f min read, model=%s",
@@ -291,7 +292,7 @@ class ThreatIntelBot(discord.Client):
     def _queue_email(self, digest: Digest) -> None:
         """Store the rendered email so delivery can be retried on later cycles.
         Only the digest text is stored; never any subscriber address."""
-        if not self.settings.email_ready or not digest.stories:
+        if not self.settings.email_ready or not (digest.stories or digest.continuing):
             return
         subject, text_body, html_body = render_email(digest, self.settings)
         self.db.set("email_pending", json.dumps({

@@ -110,6 +110,16 @@ At digest time the LLM also rates each summarised story 1-10 and that rating shi
 7. Reorder, trim to the configured number of stories, then drop from the bottom while the estimated reading time (220 words per minute) exceeds five minutes.
 8. Ask for a two-sentence overview of the selected summaries, verified the same way, with a factual fallback.
 
+### No repeats across digests
+
+When a digest is posted, the ids of every article behind its entries are stored (`digest_items`). The next build loads the articles featured in the last seven days and clusters them together with the current window, so new coverage of an old story lands in the same group as the article that was featured. Each group then falls into one of three cases:
+
+- no featured article in it: a new story, eligible for an entry;
+- featured articles plus fresh ones: a story that is still developing. It gets no entry; the strongest fresh article is named and linked in the opening summary, and the fresh articles are recorded so they are not noted again;
+- only featured articles: a pure repeat (for example two digests with overlapping windows), dropped.
+
+The opening summary may run to eight sentences so there is room for those notes. Digests posted before this record existed are handled by reading the article links out of their archived text.
+
 ### Grounding: keeping the model honest
 
 The requirement is that the system never summarises what it cannot verify from a current source. The design treats the model as a text compressor and nothing else:

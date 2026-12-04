@@ -107,17 +107,24 @@ def digest_messages(digest: Digest) -> list[list[discord.Embed]]:
         title=truncate(f"Daily Cyber Intelligence Brief — {digest.date_label}", 256),
         colour=_DIGEST_COLOUR,
     )
-    if not digest.stories:
-        header.description = (
+    if not digest.stories and not digest.continuing:
+        header.description = digest.overview or (
             f"No relevant articles were collected in the last {digest.window_hours} hours, so there is "
             "nothing to report today. If this is unexpected, run `python -m threatintel check-feeds`."
         )
         return [[header]]
 
-    header.description = truncate(digest.overview, 1200)
+    description = truncate(digest.overview, 2400)
+    if digest.continuing:
+        # Earlier stories with new reporting: named and linked here, not repeated as entries.
+        lines = [f"\u2022 [{truncate(c.title, 150)}]({c.url}) \u00B7 {c.source}" for c in digest.continuing
+                 if len(c.url) <= 400]
+        if lines:
+            description += "\n\n**Still developing** (covered in an earlier digest)\n" + "\n".join(lines)
+    header.description = truncate(description, 4000)
     header.set_footer(
         text=(
-            f"{len(digest.stories)} stories  ·  about {max(1, round(digest.reading_minutes))} min read  ·  "
+            f"{len(digest.stories)} {'story' if len(digest.stories) == 1 else 'stories'}  ·  about {max(1, round(digest.reading_minutes))} min read  ·  "
             f"selected from {digest.articles_considered} articles across {digest.sources_considered} sources "
             f"in the last {digest.window_hours} h"
         )
@@ -155,13 +162,18 @@ def digest_messages(digest: Digest) -> list[list[discord.Embed]]:
 def digest_markdown(digest: Digest) -> str:
     """Markdown rendering of the digest (dry runs, archive in the database)."""
     lines = [f"# Daily Cyber Intelligence Brief - {digest.date_label}", ""]
-    if not digest.stories:
-        lines.append(f"No relevant articles were collected in the last {digest.window_hours} hours.")
+    if not digest.stories and not digest.continuing:
+        lines.append(digest.overview
+                     or f"No relevant articles were collected in the last {digest.window_hours} hours.")
         return "\n".join(lines)
+    lines += [digest.overview, ""]
+    if digest.continuing:
+        lines.append("**Still developing** (covered in an earlier digest):")
+        # No "**URL:**" lines here: those mark full entries in the archive.
+        lines += [f"- {c.title} ({c.source}) <{c.url}>" for c in digest.continuing]
+        lines.append("")
     lines += [
-        digest.overview,
-        "",
-        f"_{len(digest.stories)} stories, about {max(1, round(digest.reading_minutes))} min read, selected from "
+        f"_{len(digest.stories)} {'story' if len(digest.stories) == 1 else 'stories'}, about {max(1, round(digest.reading_minutes))} min read, selected from "
         f"{digest.articles_considered} articles across {digest.sources_considered} sources "
         f"in the last {digest.window_hours} h._",
         "",

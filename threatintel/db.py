@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .models import FILTERED, PENDING, POSTED, SKIPPED, Article, utcnow
+from .textutil import url_hash
 
 log = logging.getLogger(__name__)
+
+_URL_LINE_RE = re.compile(r"^\*\*URL:\*\* (\S+)\s*$", re.MULTILINE)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS articles (
@@ -55,6 +59,14 @@ CREATE TABLE IF NOT EXISTS digests (
     body        TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_digests_date ON digests(date_key);
+
+CREATE TABLE IF NOT EXISTS digest_items (
+    digest_id   INTEGER NOT NULL,
+    article_id  INTEGER NOT NULL,
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (digest_id, article_id)
+);
+CREATE INDEX IF NOT EXISTS idx_digest_items_created ON digest_items(created_at);
 
 CREATE TABLE IF NOT EXISTS kv (
     key   TEXT PRIMARY KEY,
@@ -214,6 +226,7 @@ class Database:
         cutoff = _iso(utcnow() - timedelta(days=retention_days))
         cur = self.conn.execute("DELETE FROM articles WHERE published_at < ? AND fetched_at < ?", (cutoff, cutoff))
         self.conn.execute("DELETE FROM digests WHERE created_at < ?", (cutoff,))
+        self.conn.execute("DELETE FROM digest_items WHERE created_at < ?", (cutoff,))
         self.conn.commit()
         if cur.rowcount > 0:
             try:
@@ -276,12 +289,48 @@ class Database:
             is not None
         )
 
-    def record_digest(self, date_key: str, story_count: int, model: str, body: str) -> None:
-        self.conn.execute(
+    def record_digest(self, date_key: str, story_count: int, model: str, body: str,
+                      article_ids: list[int] | None = None) -> None:
+        """Archive a posted digest and remember which articles it covered, so
+        later digests do not present the same stories again."""
+        now = _iso(utcnow())
+        cur = self.conn.execute(
             "INSERT INTO digests (date_key, created_at, story_count, model, body) VALUES (?,?,?,?,?)",
-            (date_key, _iso(utcnow()), story_count, model, body),
+            (date_key, now, story_count, model, body),
+        )
+        self.conn.executemany(
+            "INSERT OR IGNORE INTO digest_items (digest_id, article_id, created_at) VALUES (?,?,?)",
+            [(cur.lastrowid, article_id, now) for article_id in sorted(set(article_ids or []))],
         )
         self.conn.commit()
+
+    def featured_articles(self, days: int = 7) -> list[Article]:
+        """Articles that appeared in a digest posted in the last `days` days."""
+        cutoff = _iso(utcnow() - timedelta(days=days))
+        ids = {r["article_id"] for r in self.conn.execute(
+            "SELECT article_id FROM digest_items WHERE created_at >= ?", (cutoff,))}
+
+        # Digests posted before this record existed only have their text. Each
+        # entry in it carries a "**URL:** ..." line, which identifies the article.
+        legacy = self.conn.execute(
+            "SELECT body FROM digests WHERE created_at >= ? "
+            "AND id NOT IN (SELECT DISTINCT digest_id FROM digest_items)", (cutoff,)
+        ).fetchall()
+        hashes = [url_hash(u) for row in legacy for u in _URL_LINE_RE.findall(row["body"] or "")]
+        for start in range(0, len(hashes), 500):
+            chunk = hashes[start : start + 500]
+            marks = ",".join("?" * len(chunk))
+            ids.update(r["id"] for r in self.conn.execute(
+                f"SELECT id FROM articles WHERE url_hash IN ({marks})", chunk))
+
+        out: list[Article] = []
+        id_list = sorted(ids)
+        for start in range(0, len(id_list), 500):
+            chunk = id_list[start : start + 500]
+            marks = ",".join("?" * len(chunk))
+            out.extend(_row_to_article(r) for r in self.conn.execute(
+                f"SELECT * FROM articles WHERE id IN ({marks})", chunk))
+        return out
 
     # ---- key/value --------------------------------------------------------
     def get(self, key: str, default: str = "") -> str:

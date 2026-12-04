@@ -140,7 +140,8 @@ def render_email(digest: Digest, settings: Settings) -> tuple[str, str, str]:
     e = html.escape
     subject = f"Daily Cyber Intelligence Brief: {digest.date_label}"
     stats = (
-        f"{len(digest.stories)} stories, about {max(1, round(digest.reading_minutes))} min read, selected from "
+        f"{len(digest.stories)} {'story' if len(digest.stories) == 1 else 'stories'}, "
+        f"about {max(1, round(digest.reading_minutes))} min read, selected from "
         f"{digest.articles_considered} articles across {digest.sources_considered} sources "
         f"in the last {digest.window_hours} hours"
     )
@@ -162,7 +163,12 @@ def render_email(digest: Digest, settings: Settings) -> tuple[str, str, str]:
     reason = "You are receiving this because you signed up for the daily digest."
 
     # ---- plain text ---------------------------------------------------------
-    lines = [f"DAILY CYBER INTELLIGENCE BRIEF - {digest.date_label}", "", digest.overview, "", f"({stats})", ""]
+    lines = [f"DAILY CYBER INTELLIGENCE BRIEF - {digest.date_label}", "", digest.overview, ""]
+    if digest.continuing:
+        lines.append("Still developing (covered in an earlier digest):")
+        lines += [f"  - {c.title} ({c.source}): {c.url}" for c in digest.continuing]
+        lines.append("")
+    lines += [f"({stats})", ""]
     for i, story in enumerate(digest.stories, 1):
         p = story.primary
         others = [s for s in story.sources if s != p.source]
@@ -205,6 +211,18 @@ def render_email(digest: Digest, settings: Settings) -> tuple[str, str, str]:
         blocks.append("".join(parts))
 
     footer_note = f'<p style="margin:0 0 8px 0">{e(settings.email_footer_note)}</p>' if settings.email_footer_note else ""
+    continuing_html = ""
+    if digest.continuing:
+        items = "".join(
+            f'<li style="margin:0 0 4px 0"><a href="{e(c.url, quote=True)}" style="color:#1a5fb4">{e(c.title)}</a>'
+            f' <span style="color:#5d6d7e">&middot; {e(c.source)}</span></li>'
+            for c in digest.continuing
+        )
+        continuing_html = (
+            '<p style="margin:12px 0 4px 0"><strong>Still developing</strong> '
+            '<span style="color:#5d6d7e">(covered in an earlier digest)</span></p>'
+            f'<ul style="margin:0 0 8px 0;padding-left:20px">{items}</ul>'
+        )
     html_body = (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1"></head>'
@@ -215,6 +233,7 @@ def render_email(digest: Digest, settings: Settings) -> tuple[str, str, str]:
         "Daily Cyber Intelligence Brief</div>"
         f'<h1 style="font-size:22px;margin:4px 0 14px 0">{e(digest.date_label)}</h1>'
         f'<p style="margin:0 0 8px 0">{e(digest.overview)}</p>'
+        + continuing_html +
         f'<p style="font-size:13px;color:#5d6d7e;margin:0 0 24px 0">{e(stats)}</p>'
         + "".join(blocks)
         + '<div style="border-top:1px solid #d9dde3;padding-top:14px;font-size:12px;line-height:1.5;color:#5d6d7e">'

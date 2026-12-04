@@ -130,6 +130,8 @@ The model is never asked what it knows. It is only asked to compress text the co
 4. The model's answer is checked against the article text. Any CVE ID, any number of three or more digits, or any stock ticker that does not appear in the source causes one retry with the problem pointed out. If the retry also fails, the entry falls back to sentences taken verbatim from the article and is labelled as an extract.
 5. If Ollama is not running or the model is missing, the whole digest is produced extractively. Nothing is ever generated from memory.
 
+**No repeats.** Every article behind a posted digest is remembered for seven days. A story that an earlier digest covered is not given an entry again. If it has new reporting, the opening summary (up to eight sentences) says it is still developing and links the latest article; if it has nothing new, it is left out. Digests you force by hand count as "already covered" too.
+
 These checks catch the most damaging kinds of invention (wrong CVE, wrong figures, wrong company). They cannot catch every subtle misreading by a small model, so each entry links to its source and the digest says so.
 
 ---
@@ -234,7 +236,7 @@ Logs are in `logs\threatintel.log` (rotated at 2 MB, five files kept).
 
 ## What was and was not tested
 
-Tested in the build environment (Linux, Python 3.13) with 47 automated tests, including full runs against a local mock of the feeds, article pages and Ollama: collection, filtering, classification, de-duplication, ranking, digest building, rejection of invented details, extractive fallback, Discord message size limits, queue behaviour when Discord errors, once-a-day digest posting, the one-shot mode used on GitHub Actions, and emailing the digest (with a stand-in mail server).
+Tested in the build environment (Linux, Python 3.13) with 50 automated tests, including full runs against a local mock of the feeds, article pages and Ollama: collection, filtering, classification, de-duplication, ranking, digest building, rejection of invented details, extractive fallback, Discord message size limits, queue behaviour when Discord errors, once-a-day digest posting, the one-shot mode used on GitHub Actions, and emailing the digest (with a stand-in mail server).
 
 Not tested, because the build environment could not reach them: the real feed addresses, a real Discord server, a real Ollama model, the Windows `.bat`/`.ps1` scripts, the GitHub Actions workflow itself, and real Gmail and Google Sheets for the email list. Steps 6-9 of the quick start exist to check the first four on your machine; the first manual workflow run checks the last.
 

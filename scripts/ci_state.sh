@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
-# Keeps the bot's database between GitHub Actions runs on a branch called "state".
+# Keeps the bot's database between GitHub Actions runs.
+#
+# A runner starts empty every time, so the database (which records what has
+# already been posted) is stored, compressed, as the only file on a branch
+# called "state". Each save replaces that branch with a single fresh commit,
+# so the repository's history does not grow.
+#
 #   scripts/ci_state.sh restore    fetch the database, if a saved one exists
 #   scripts/ci_state.sh save       store the current database
-# A save is skipped when nothing changed since the last one, and a rejected
-# push is retried a few times.
+#
+# A save is skipped when the database has not changed since the last restore
+# or save in this run, and a rejected push is retried a few times: GitHub can
+# refuse a second update to the same branch that arrives seconds after the first.
 set -euo pipefail
 
 BRANCH="${STATE_BRANCH:-state}"

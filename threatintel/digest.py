@@ -10,6 +10,10 @@ Grounding rules (the "current news" requirement):
     appear in the source text causes a retry, and then a fall back to sentences
     extracted verbatim from the article.
   * With no model available the digest is still produced, extractively.
+
+No repeats: every article behind a posted digest is recorded. For the next
+seven days a story built on those articles is not given an entry again. If it
+has new reporting, it is named in the opening summary as still developing.
 """
 
 from __future__ import annotations
@@ -27,9 +31,9 @@ from .extract import fetch_article_text
 from .http import HttpClient
 from .llm import OllamaClient
 from .market import WatchlistMatcher
-from .models import Article, Digest, Story, utcnow
+from .models import Article, ContinuingStory, Digest, Story, utcnow
 from .ranking import score_article, story_score
-from .textutil import clean_ws, extract_cves, first_sentences, truncate, word_count
+from .textutil import clean_ws, extract_cves, first_sentences, split_sentences, truncate, word_count
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +43,10 @@ _MIN_STORIES = 3
 _EXTRA_CANDIDATES = 3              # summarise a few extra, then let the LLM rating reorder
 _MAX_LLM_PAIR_CHECKS = 8
 _MIN_TEXT_FOR_LLM = 160            # shorter than this and there is nothing to summarise
+_NO_REPEAT_DAYS = 7                # a story covered in a digest is not presented again for this long
+_MAX_CONTINUING = 4                # most "still developing" stories mentioned in the opening
+_OVERVIEW_MAX_SENTENCES = 8
+_OVERVIEW_MAX_CHARS = 1800
 
 _SUMMARY_SYSTEM = (
     "You are a cyber threat intelligence analyst writing one entry of a daily briefing for security "
@@ -390,31 +398,93 @@ class DigestBuilder:
         self._extractive(story, source_text)
 
     # ---- overview ---------------------------------------------------------
-    async def _overview(self, stories: list[Story], considered: int, sources: int) -> str:
+    async def _overview(self, stories: list[Story], continuing: list[ContinuingStory],
+                        considered: int, sources: int) -> str:
+        """Opening summary: today's new stories, then any earlier story that is
+        still developing. At most eight sentences."""
         counts = Counter(st.primary.primary_category for st in stories)
         themes = ", ".join(f"{name} ({n})" for name, n in counts.most_common(3))
-        fallback = (
-            f"{len(stories)} stories selected from {considered} articles across {sources} sources "
-            f"in the last {self.settings.digest_lookback_hours} hours. Leading themes: {themes}."
-        )
-        if not any(st.llm_generated for st in stories) or not await self.llm.available():
+        if stories:
+            fallback = (
+                f"{len(stories)} new stories selected from {considered} articles across {sources} sources "
+                f"in the last {self.settings.digest_lookback_hours} hours. Leading themes: {themes}."
+            )
+        else:
+            fallback = (
+                f"No new stories since the previous briefing: the {considered} articles collected in the last "
+                f"{self.settings.digest_lookback_hours} hours cover stories already reported."
+            )
+        if continuing:
+            fallback += " Still developing from earlier briefings: " + "; ".join(c.title for c in continuing) + "."
+        if not (stories or continuing) or not await self.llm.available():
+            return fallback
+        if stories and not any(st.llm_generated for st in stories):
             return fallback
 
         listing = "\n".join(f"{i}. {st.primary.title}: {st.summary}" for i, st in enumerate(stories, 1))
-        answer = await self.llm.chat_json(
-            _OVERVIEW_SYSTEM,
-            f"Today's stories:\n{listing}\n\n"
-            "Write a 2-sentence bottom-line-up-front overview naming the one or two most urgent items and "
-            'the common thread, if there is one. Answer as JSON: {"overview": "..."}',
-            schema=_OVERVIEW_SCHEMA, max_tokens=160,
+        prompt = f"Today's new stories:\n{listing or '(none today)'}\n\n"
+        ongoing = ""
+        if continuing:
+            ongoing = "\n".join(f"- {c.title} ({c.source}): {c.teaser}" for c in continuing)
+            prompt += (
+                "Stories that an EARLIER briefing already covered and that have new reporting today:\n"
+                f"{ongoing}\n\n"
+            )
+        prompt += (
+            f"Write the opening of the briefing in at most {_OVERVIEW_MAX_SENTENCES} sentences. "
+            "Start with a bottom-line-up-front overview of today's new stories: name the one or two most "
+            "urgent and the common thread, if there is one."
         )
-        overview = _clean_field((answer or {}).get("overview"), 480)
+        if continuing:
+            prompt += (
+                " Then, for each earlier story listed, add one sentence saying it is still developing and "
+                "what the new reporting adds. Do not present those as new."
+            )
+        prompt += ' Use only the text above. Answer as JSON: {"overview": "..."}'
+
+        answer = await self.llm.chat_json(_OVERVIEW_SYSTEM, prompt, schema=_OVERVIEW_SCHEMA, max_tokens=460)
+        overview = _clean_field((answer or {}).get("overview"), _OVERVIEW_MAX_CHARS)
+        overview = " ".join(split_sentences(overview)[:_OVERVIEW_MAX_SENTENCES])
         if len(overview) < 40:
             return fallback
-        if grounding_problems(overview, listing, {t for st in stories for t in st.tickers}, self._known_tickers):
+        source_text = f"{listing}\n{ongoing}"
+        if grounding_problems(overview, source_text, {t for st in stories for t in st.tickers}, self._known_tickers):
             log.info("Overview contained ungrounded details; using the factual fallback")
             return fallback
         return overview
+
+    # ---- repeats ----------------------------------------------------------
+    def _split_new_from_covered(
+        self, groups: list[list[Article]], featured_ids: set[int], window_ids: set[int]
+    ) -> tuple[list[list[Article]], list[ContinuingStory], list[int]]:
+        """Separate stories no digest has covered from ones an earlier digest did.
+        A covered story with fresh articles becomes a 'still developing' note;
+        a covered story with nothing new is dropped."""
+        new_groups: list[list[Article]] = []
+        ongoing: list[tuple[float, ContinuingStory, list[int]]] = []
+        for group in groups:
+            in_window = [a for a in group if a.id in window_ids]
+            if not in_window:
+                continue                              # only old, already-covered articles
+            if not any(a.id in featured_ids for a in group):
+                new_groups.append(in_window)
+                continue
+            fresh = [a for a in in_window if a.id not in featured_ids]
+            if not fresh:
+                continue                              # the same articles as last time: a pure repeat
+            best = self._pick_primary(fresh)
+            ongoing.append((
+                story_score(fresh),
+                ContinuingStory(
+                    title=best.title, url=best.url, source=best.source,
+                    teaser=first_sentences(best.text, 2, 320),
+                    new_reports=len({a.source for a in fresh}),
+                ),
+                [a.id for a in fresh],
+            ))
+        ongoing.sort(key=lambda item: item[0], reverse=True)
+        ongoing = ongoing[:_MAX_CONTINUING]
+        return new_groups, [c for _, c, _ in ongoing], [i for _, _, ids in ongoing for i in ids]
 
     # ---- public -----------------------------------------------------------
     async def build(self, now: datetime | None = None) -> Digest:
@@ -435,11 +505,22 @@ class DigestBuilder:
         for a in articles:
             a.score = score_article(a, self.matcher.mentions_any(f"{a.title}. {a.text[:3000]}"), now)
 
-        groups = await self._cluster(articles, use_llm=llm_ok)
+        # Stories a recent digest already covered are clustered together with
+        # today's articles, so new coverage of an old story is recognised as such.
+        window_ids = {a.id for a in articles}
+        featured = self.db.featured_articles(_NO_REPEAT_DAYS)
+        featured_ids = {a.id for a in featured}
+        anchors = [a for a in featured if a.id not in window_ids]
+        for a in anchors:
+            a.score = score_article(a, False, now)
+
+        all_groups = await self._cluster(articles + anchors, use_llm=llm_ok)
+        groups, continuing, continuing_ids = self._split_new_from_covered(all_groups, featured_ids, window_ids)
         limit = s.digest_max_stories + (_EXTRA_CANDIDATES if llm_ok else 0)
         stories = self._select(groups, limit)
-        log.info("Digest: %d articles -> %d stories -> summarising top %d",
-                 len(articles), len(groups), len(stories))
+        log.info("Digest: %d articles -> %d new stories (%d already covered, %d of those still developing) "
+                 "-> summarising top %d", len(articles), len(groups),
+                 len(all_groups) - len(groups), len(continuing), len(stories))
 
         for i, story in enumerate(stories, 1):
             try:
@@ -471,8 +552,10 @@ class DigestBuilder:
                      int(_MAX_READING_MINUTES), dropped.primary.title[:70])
 
         used_llm = any(st.llm_generated for st in stories)
-        overview = await self._overview(stories, len(articles), sources)
+        overview = await self._overview(stories, continuing, len(articles), sources)
         return Digest(
+            continuing=continuing,
+            continuing_article_ids=continuing_ids,
             date_label=date_label,
             date_key=date_key,
             overview=overview,

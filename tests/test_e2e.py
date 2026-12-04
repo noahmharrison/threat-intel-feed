@@ -196,6 +196,76 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
         palo = next(s for s in digest.stories if "Palo Alto" in s.primary.title)
         self.assertIn("Palo Alto Networks (PANW)", palo.market_impact)
 
+    def _record(self, digest):
+        self.db.record_digest(digest.date_key, len(digest.stories), digest.model, digest_markdown(digest),
+                              article_ids=digest.featured_article_ids)
+
+    async def test_digest_never_repeats_a_story_and_notes_ones_still_developing(self):
+        from threatintel.formatting import digest_messages
+        from threatintel.mailer import render_email
+
+        await Pipeline(self.settings, self.db, self.http, self.llm).collect()
+        first = await DigestBuilder(self.settings, self.db, self.http, self.llm).build()
+        first_titles = {s.primary.title for s in first.stories}
+        self.assertTrue(any("FortiWeb" in t for t in first_titles))
+        self.assertEqual(first.continuing, [])
+        self._record(first)
+
+        # A second digest straight afterwards (overlapping window, as on launch day):
+        # nothing from the first one may come back.
+        second = await DigestBuilder(self.settings, self.db, self.http, self.llm).build()
+        self.assertFalse(first_titles & {s.primary.title for s in second.stories})
+        self.assertEqual(second.continuing, [])
+        self._record(second)
+
+        # Later: one outlet publishes new coverage of the FortiWeb story, plus a brand-new story.
+        later = make_settings(self.base, self.settings.db_path,
+                              feeds=self.settings.feeds + [FeedSource("Mock Late", f"{self.base}/feed/late.xml", 3)])
+        await Pipeline(later, self.db, self.http, self.llm).collect()
+        third = await DigestBuilder(later, self.db, self.http, self.llm).build()
+        third_titles = [s.primary.title for s in third.stories]
+
+        self.assertEqual(third_titles, ["New ransomware group Nightjar hits three European hospitals"])
+        self.assertEqual([c.title for c in third.continuing],
+                         ["Fortinet FortiWeb zero-day attacks widen as exploit code circulates"])
+        self.assertEqual(third.continuing[0].source, "Mock Late")
+        self.assertIn("still developing", third.overview)
+
+        header = digest_messages(third)[0][0]
+        self.assertIn("**Still developing**", header.description)
+        self.assertIn(f"]({self.base}/article/20)", header.description)
+        _, text, html_body = render_email(third, later)
+        self.assertIn("Still developing (covered in an earlier digest):", text)
+        self.assertIn(f'href="{self.base}/article/20"', html_body)
+
+        # Once noted, that coverage is not noted again the next day either.
+        self._record(third)
+        fourth = await DigestBuilder(later, self.db, self.http, self.llm).build()
+        self.assertEqual((fourth.stories, fourth.continuing), ([], []))
+        self.assertIn("No new stories since the previous briefing", fourth.overview)
+        self.assertIn("No new stories", digest_messages(fourth)[0][0].description)
+
+    async def test_digests_posted_before_this_feature_also_count(self):
+        await Pipeline(self.settings, self.db, self.http, self.llm).collect()
+        first = await DigestBuilder(self.settings, self.db, self.http, self.llm).build()
+        # What the older version stored: the text only, no list of articles.
+        self.db.conn.execute(
+            "INSERT INTO digests (date_key, created_at, story_count, model, body) VALUES (?,?,?,?,?)",
+            ("manual-old", self.db.conn.execute("SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now')").fetchone()[0],
+             len(first.stories), "mock", digest_markdown(first)))
+        self.db.conn.commit()
+        second = await DigestBuilder(self.settings, self.db, self.http, self.llm).build()
+        self.assertFalse({s.primary.title for s in first.stories} & {s.primary.title for s in second.stories})
+
+    async def test_opening_summary_is_capped_at_eight_sentences(self):
+        from threatintel.textutil import split_sentences
+
+        self.mock_llm.long_overview = True
+        await Pipeline(self.settings, self.db, self.http, self.llm).collect()
+        digest = await DigestBuilder(self.settings, self.db, self.http, self.llm).build()
+        self.assertEqual(len(split_sentences(digest.overview)), 8)
+        self.assertTrue(digest.overview.endswith("eight of the overview is here."))
+
     async def test_empty_window(self):
         digest = await DigestBuilder(self.settings, self.db, self.http, self.llm).build()
         self.assertEqual(digest.stories, [])
@@ -376,6 +446,7 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
             self.base, self.settings.db_path, smtp_username="digest@example.org", smtp_password="app-password",
             subscribers_csv_url=f"{self.base}/subscribers.csv", subscribe_form_url="https://forms.example/signup",
             email_pause_seconds=0.0,
+            digest_max_stories=3,        # leaves fresh stories for the forced digests below: none repeats
         )
 
         async def one_run(**kwargs) -> ThreatIntelBot:

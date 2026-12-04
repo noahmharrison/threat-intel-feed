@@ -106,6 +106,23 @@ def _general(now: datetime, base: str) -> str:
     )
 
 
+def _late(now: datetime, base: str) -> str:
+    """Published after the first digest: new coverage of an old story, plus a brand-new story."""
+    date = format_datetime(now - timedelta(minutes=5))
+    return (
+        '<?xml version="1.0"?><rss version="2.0"><channel><title>Mock Late</title>'
+        "<item><title>Fortinet FortiWeb zero-day attacks widen as exploit code circulates</title>"
+        f"<link>{base}/article/20</link><pubDate>{date}</pubDate><description>Attacks on the FortiWeb zero-day, "
+        "CVE-2026-1111, are widening after exploit code began to circulate, researchers said. Fortinet urged "
+        "customers that have not upgraded to do so.</description></item>"
+        "<item><title>New ransomware group Nightjar hits three European hospitals</title>"
+        f"<link>{base}/article/21</link><pubDate>{date}</pubDate><description>A previously unknown ransomware "
+        "group calling itself Nightjar has disrupted three hospitals in Europe, forcing them to divert "
+        "patients. The group demanded payment and threatened to leak patient records.</description></item>"
+        "</channel></rss>"
+    )
+
+
 def _kev(now: datetime) -> dict:
     return {
         "title": "CISA Catalog of Known Exploited Vulnerabilities",
@@ -161,6 +178,7 @@ class MockLLM:
     def __init__(self):
         self.calls: list[str] = []
         self.model_present = True
+        self.long_overview = False
 
     def answer(self, system: str, user: str) -> dict:
         self.calls.append(user)
@@ -168,6 +186,13 @@ class MockLLM:
             return {"same_event": "Salt Typhoon" in user or user.count("Marks") >= 2}
         if '"relevant"' in user:
             return {"relevant": True, "categories": ["AI", "Vulnerability"]}
+        if '"overview"' in user and self.long_overview:
+            return {"overview": " ".join(f"Sentence number {word} of the overview is here." for word in
+                                         "one two three four five six seven eight nine ten eleven twelve".split())}
+        if '"overview"' in user and "EARLIER briefing" in user:
+            return {"overview": "A new ransomware group hitting European hospitals leads today's briefing. "
+                                "The FortiWeb zero-day covered earlier is still developing, with attacks "
+                                "widening as exploit code circulates."}
         if '"overview"' in user:
             return {"overview": "Exploitation of a FortiWeb zero-day leads today's briefing, alongside a "
                                 "retail ransomware incident and continued vendor consolidation."}
@@ -259,6 +284,11 @@ def build_app(llm: MockLLM, now: datetime | None = None) -> web.Application:
         return web.Response(text="<!DOCTYPE html><html><body>Sign in to continue</body></html>",
                             content_type="text/html")
 
+    async def feed_late(request):
+        count(request)
+        return web.Response(text=_late(now, base(request)), content_type="application/rss+xml")
+
+    app.router.add_get("/feed/late.xml", feed_late)
     app.router.add_get("/subscribers.csv", subscribers)
     app.router.add_get("/subscribers-private", subscribers_not_published)
     app.router.add_get("/feed/a.xml", feed_a)

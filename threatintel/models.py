@@ -71,6 +71,18 @@ class Story:
 
 
 @dataclass
+class ContinuingStory:
+    """A story an earlier digest already covered that has new reporting today.
+    It gets a mention in the opening summary instead of a full entry."""
+
+    title: str            # headline of today's strongest new article
+    url: str
+    source: str
+    teaser: str = ""      # lead sentences of that article, for the overview prompt
+    new_reports: int = 1  # distinct outlets with new coverage
+
+
+@dataclass
 class Digest:
     date_label: str                       # e.g. "Thursday, December 3, 2026"
     date_key: str                         # e.g. "2026-12-03" (local date)
@@ -81,3 +93,12 @@ class Digest:
     model: str                            # model name, or "" when no LLM was used
     reading_minutes: float = 0.0
     window_hours: int = 24
+    continuing: list[ContinuingStory] = field(default_factory=list)
+
+    @property
+    def featured_article_ids(self) -> list[int]:
+        """Every stored article behind this digest's entries (used to avoid repeats)."""
+        ids = [a.id for st in self.stories for a in [st.primary, *st.related] if a.id is not None]
+        return ids + list(self.continuing_article_ids)
+
+    continuing_article_ids: list[int] = field(default_factory=list)
